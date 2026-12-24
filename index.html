@@ -11,13 +11,16 @@ button[aria-pressed=true],#next{background:var(--primary,#222);color:var(--prima
 svg{display:block;width:100%;margin:12px 0;border-radius:10px;background:#fbf8f0}
 h2{font-size:17px;margin:0 0 4px} p{margin:0 0 14px;line-height:1.5;min-height:4.5em}
 nav strong{flex-basis:100%;font-size:13px;margin-top:4px}
+.prog{display:flex;gap:10px;align-items:center;font-size:13px}.prog progress{flex:1;height:8px;accent-color:#2e7d4f}
+button.done{border-color:#2e7d4f}button.done:not([aria-pressed=true]){color:#2e7d4f}
 #count{color:var(--muted-foreground,#777);margin-left:auto}
 </style></head><body><main>
+<div class="prog"><label for="bar" id="total"></label><progress id="bar"></progress></div>
 <nav id="nav" aria-label="Уроки"></nav>
 <svg viewBox="0 0 400 300" role="img" aria-labelledby="t">
 <g id="art" fill="none" stroke-linecap="round" stroke-linejoin="round"></g></svg>
 <div aria-live="polite"><h2 id="t"></h2><p id="s"></p></div>
-<div class="row"><button type="button" id="prev">Назад</button><button type="button" id="next"></button><button type="button" id="full" aria-pressed="false">Показать итог</button><span id="count"></span></div>
+<div class="row"><button type="button" id="prev">Назад</button><button type="button" id="next"></button><button type="button" id="full" aria-pressed="false">Показать итог</button><button type="button" id="undo" hidden>Снять отметку</button><span id="count"></span></div>
 </main><script>
 let uid = 0;
 const p = (d, w = 2) => `<path d="${d}" stroke-width="${w}"/>`;
@@ -195,7 +198,21 @@ LESSONS.push(
 
 const $ = (id) => document.getElementById(id);
 let li = 0, si = 0, full = false; const tabs = [];
-LESSONS.forEach((L, i) => { const b = document.createElement("button"); b.type = "button"; b.textContent = (i + 1) + ". " + L.name; b.onclick = () => go(i, 0); tabs.push(b);
+// прогресс в браузере, по имени урока: новые уроки ничего не сдвинут. Во встроенном просмотре хранилища нет, тогда просто не сохраняем
+const KEY = "pen-sketches", mem = { last: "", at: {}, done: {} };
+try {
+  const v = JSON.parse(localStorage.getItem(KEY)) || {};
+  if (typeof v.last === "string") mem.last = v.last;
+  for (const L of LESSONS) {
+    const s = v.at && v.at[L.name];
+    if (Number.isInteger(s) && s > 0 && s < L.steps.length) mem.at[L.name] = s;
+    if (v.done && v.done[L.name] === true) mem.done[L.name] = true;
+  }
+} catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch {} };
+const isDone = (i) => mem.done[LESSONS[i].name] === true;
+const open_ = (i) => go(i, mem.at[LESSONS[i].name] || 0);
+LESSONS.forEach((L, i) => { const b = document.createElement("button"); b.type = "button"; b.onclick = () => open_(i); tabs.push(b);
   if (i === 0 || i === PART2) { const h = document.createElement("strong"); h.textContent = i ? "Еда и предметы вокруг" : "Основы"; $("nav").append(h); }
   $("nav").append(b); });
 // дрожь руки: точки контура сдвигаются плавным шумом; clipPath и длинные линии штриховки не трогаем
@@ -216,7 +233,14 @@ function shake(root) {
     el.setAttribute("d", out);
   }
 }
-function go(l, s) { li = l; si = s; full = false; show(); }
+function go(l, s) { li = l; si = s; full = false; mem.last = LESSONS[l].name; mem.at[mem.last] = s; save(); show(); }
+function finish() {
+  const n = LESSONS.length, name = LESSONS[li].name;
+  mem.done[name] = true; delete mem.at[name];
+  let k = 1; while (k < n && isDone((li + k) % n)) k++;
+  if (k < n) return open_((li + k) % n);
+  save(); show();
+}
 function show() {
   const L = LESSONS[li], last = L.steps.length - 1, end = si === last;
   $("art").innerHTML = full ? draw(L, last, -1) : draw(L, si, si);
@@ -224,13 +248,18 @@ function show() {
   $("t").textContent = L.steps[si].t; $("s").textContent = L.steps[si].s;
   $("count").textContent = "Шаг " + (si + 1) + " из " + (last + 1) + " · " + L.time;
   $("prev").disabled = si === 0;
-  $("next").textContent = !end ? "Дальше" : li < LESSONS.length - 1 ? "Следующий урок" : "Начать сначала";
+  $("next").textContent = end ? "Готово, нарисовал" : "Дальше"; $("next").disabled = end && isDone(li) && LESSONS.every((_, i) => isDone(i));
   $("full").setAttribute("aria-pressed", full); $("full").textContent = full ? "Вернуться к шагу" : "Показать итог";
-  tabs.forEach((b, i) => b.setAttribute("aria-pressed", i === li));
+  tabs.forEach((b, i) => { b.setAttribute("aria-pressed", i === li); b.className = isDone(i) ? "done" : ""; b.textContent = (isDone(i) ? "✓ " : "") + (i + 1) + ". " + LESSONS[i].name; });
+  const d = LESSONS.filter((_, i) => isDone(i)).length;
+  $("total").textContent = d === LESSONS.length ? "Все уроки пройдены" : "Пройдено уроков: " + d + " из " + LESSONS.length;
+  $("bar").max = LESSONS.length; $("bar").value = d;
+  $("undo").hidden = !isDone(li);
 }
 $("prev").onclick = () => go(li, si - 1);
-$("next").onclick = () => si < LESSONS[li].steps.length - 1 ? go(li, si + 1) : go((li + 1) % LESSONS.length, 0);
+$("next").onclick = () => si < LESSONS[li].steps.length - 1 ? go(li, si + 1) : finish();
+$("undo").onclick = () => { delete mem.done[LESSONS[li].name]; save(); show(); };
 $("full").onclick = () => { full = !full; show(); };
 if (self === top) document.body.className = "solo"; // открыта сама по себе, а не в чате
-go(0, 0);
+open_(Math.max(0, LESSONS.findIndex((L) => L.name === mem.last)));
 </script></body></html>
